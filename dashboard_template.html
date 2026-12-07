@@ -1555,12 +1555,16 @@ function renderFood(dog) {
   };
   let dietBlock = "";
   if (revisions.length) {
-    const chartStart = Math.max(+startMon, +planStart);   // same recent window as the calendar
+    // the whole ration history, not just the recent window — the card scrolls
+    const firstRev = revisions.map(r => r.from).filter(Boolean).sort()[0];
+    const chartStart = Math.min(+planStart, firstRev ? +new Date(firstRev + "T00:00:00") : +planStart);
     const daysArr = [];
     for (let d = new Date(chartStart); +d <= +today; d = addDays(d, 1))
       daysArr.push({ t: +d, iso: localISO(d), kcal: Math.round(dayKcal(localISO(d))) });
     if (daysArr.length) {
-      const cW = 560, cH = 150, cL = 44, cR = 14, cTop = 12, cB = 22, pW = cW - cL - cR, pH = cH - cTop - cB;
+      const cL = 44, cR = 14, cTop = 12, cB = 22, cH = 150;
+      const cW = Math.max(560, cL + cR + daysArr.length * 4.5);   // ~4.5px per day
+      const pW = cW - cL - cR, pH = cH - cTop - cB;
       const cx0 = chartStart, cx1 = Math.max(+addDays(today, 1), +addDays(chartStart, 8));
       const ks = daysArr.map(p => p.kcal);
       let ymin = Math.min(...ks), ymax = Math.max(...ks);
@@ -1568,7 +1572,7 @@ function renderFood(dog) {
       ymin = Math.floor((ymin - 20) / 50) * 50; ymax = Math.ceil((ymax + 20) / 50) * 50;
       const cX = t => cL + pW * (t - cx0) / (cx1 - cx0 || 1);
       const cY = v => cTop + pH * (1 - (v - ymin) / (ymax - ymin || 1));
-      let s = `<svg viewBox="0 0 ${cW} ${cH}" width="100%" style="min-width:320px" role="img" aria-label="${esc(dog)} calories per day">`;
+      let s = `<svg viewBox="0 0 ${cW} ${cH}" width="${cW}" style="max-width:none" role="img" aria-label="${esc(dog)} calories per day">`;
       for (let v = ymin; v <= ymax + 1; v += (ymax - ymin) / 3)
         s += `<line x1="${cL}" x2="${cW - cR}" y1="${cY(v)}" y2="${cY(v)}" stroke="var(--grid)"/>` +
              `<text x="${cL - 6}" y="${cY(v) + 4}" text-anchor="end">${Math.round(v)}</text>`;
@@ -1586,11 +1590,24 @@ function renderFood(dog) {
         s += `<rect x="${cX(p.t)}" y="${cTop}" width="${Math.max(1, stripW)}" height="${pH}" fill="transparent"` +
              ` data-tip="${esc(`<b>${p.kcal} kcal</b>${fmtDay(new Date(p.iso + 'T00:00:00'))}`)}"/>`;
       });
+      // 7-day trailing average, dotted — the daily line is a staircase, this is the trend
+      const AVGN = 7;
+      if (daysArr.length >= AVGN) {
+        let avg = "";
+        for (let i = AVGN - 1; i < daysArr.length; i++) {
+          const mean = daysArr.slice(i - AVGN + 1, i + 1).reduce((t, p) => t + p.kcal, 0) / AVGN;
+          avg += (avg ? " L " : "M ") + cX(daysArr[i].t) + " " + cY(mean);
+        }
+        s += `<path d="${avg}" fill="none" stroke="var(--ink-2)" stroke-width="1.5"` +
+             ` stroke-dasharray="2 3" opacity=".75"/>`;
+      }
       const lastK = daysArr[daysArr.length - 1].kcal;
       s += `<circle cx="${cX(+today)}" cy="${cY(lastK)}" r="3.5" fill="var(--series)" stroke="var(--surface)" stroke-width="1.5"/>` +
            `<text x="${Math.min(cX(+today) + 6, cW - cR - 30)}" y="${cY(lastK) - 6}" class="lbl" font-weight="600">${lastK}</text>`;
       s += `<line x1="${cL}" x2="${cW - cR}" y1="${cY(ymin)}" y2="${cY(ymin)}" stroke="var(--axis)"/></svg>`;
-      dietBlock = `<div class="food-sec"><div class="food-sec-h">Calories/day over time</div><div class="scroll">${s}</div></div>`;
+      dietBlock = `<div class="food-sec"><div class="food-sec-h">Calories/day over time` +
+        `<span class="d" style="text-transform:none;font-weight:400;letter-spacing:0"> · dotted = 7-day average</span></div>` +
+        `<div class="scroll kcalscroll">${s}</div></div>`;
     }
   }
 
@@ -1613,6 +1630,9 @@ function renderFood(dog) {
   const eatBody = document.getElementById("eatBody");
   eatBody.innerHTML = eatContent + dietBlock;
   bindTips(eatBody);
+  // the calories chart runs the full history; open it at the recent end
+  const kc = eatBody.querySelector(".kcalscroll");
+  if (kc) kc.scrollLeft = kc.scrollWidth;
   if (DATA.live && window.logMeal) {
     // controls act on the SELECTED day (today by default). clicking a calendar day
     // switches the selection so a toggle logs THAT day, not always today.
