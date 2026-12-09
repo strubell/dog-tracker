@@ -1109,7 +1109,7 @@ function renderPepperPlan(dog) {
       if (!segOf(tk.t)) continue;
       const xx = X(tk.t);
       if (tk.line) s += `<line x1="${xx}" x2="${xx}" y1="${T}" y2="${base}" stroke="var(--axis)"/>`;
-      if (xx - lastLabelX < 36) continue;
+      if (!tk.label || xx - lastLabelX < 36) continue;
       s += `<text x="${xx}" y="${H - 8}" text-anchor="middle">${tk.label}</text>`;
       lastLabelX = xx;
     }
@@ -1216,14 +1216,14 @@ function renderPepperPlan(dog) {
       const rx0 = +addDays(planStart, -7);
       const rx1 = +addDays(today, 30);
       const rpts = pts.filter(e => T0(e.date) >= rx0);
-      // primary dog: plan start plus each later phase's first week as a milestone line
-      const ticks = isPrimary ? [{ t: +planStart, label: "start" }].concat(
-        cfg.phases.filter(p => p.weeks[0] > 1)
-          .map(p => ({ t: +addDays(planStart, (p.weeks[0] - 1) * 7), label: `wk ${p.weeks[0]}`, line: true })))
-        : monthTicks(rx0, rx1);
+      // month labels along the bottom; phase changes stay as unlabelled lines so
+      // the x axis reads as dates rather than plan weeks
+      const ticks = monthTicks(rx0, rx1).concat(
+        isPrimary ? cfg.phases.filter(p => p.weeks[0] > 1)
+          .map(p => ({ t: +addDays(planStart, (p.weeks[0] - 1) * 7), line: true })) : []);
       drawWeight("weightHist", [{ name: dog, pts: rpts }], [{ t0: rx0, t1: rx1 }], ticks, bands);
       document.getElementById("weightSub").textContent = isPrimary
-        ? "Since plan start · lines mark phase changes"
+        ? "Since plan start · vertical lines mark phase changes"
         : "Recent weigh-ins";
     } else if (weightMode === "linear") {
       const shown = thinTail(pts, hx0, hx1, 14);
