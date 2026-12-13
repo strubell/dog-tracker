@@ -409,6 +409,16 @@ def _hours_since(iso, now):
     return (now - t).total_seconds() / 3600
 
 
+def awaiting_answer(db):
+    """Unclassified activities worth asking a human about. An outing younger than
+    the Garmin grace window is left out: Garmin usually hasn't published it (or
+    the dog tag) yet, and a later sync will classify it without anyone being
+    asked."""
+    now = datetime.now(tz())
+    return [r for r in db.values()
+            if r.get("pet") is None and _hours_since(r["date"], now) >= NO_DOG_GRACE_H]
+
+
 def classify_from_garmin(cfg, db, days=45):
     """Fill in which dogs came, for any recent activity still unanswered, from
     Garmin's own dog tags (matched on local start time). Runs on every sync, so
@@ -461,11 +471,17 @@ def refresh_pet_tags(db, limit=20):
     return cleared
 
 
+TAG_GRACE_H = 24         # how long to leave a missing tag alone before flagging it
+
+
 def missing_pet_tag(db, limit=10):
     """Dog outings Strava has no 'With Pet' tag on — usually a forgotten tag.
-    Only activities pulled since the tag started being recorded can be judged."""
+    Only flagged once the activity is a day old, since the tag is normally added
+    in Strava some time after the upload and complaining before then is noise."""
+    now = datetime.now(tz())
     out = [r for r in db.values()
-           if r.get("pet") is True and r.get("pet_tag") is False]
+           if r.get("pet") is True and r.get("pet_tag") is False
+           and _hours_since(r["date"], now) >= TAG_GRACE_H]
     out.sort(key=lambda r: r["date"], reverse=True)
     return out[:limit]
 
@@ -475,24 +491,33 @@ def cmd_sync(args):
     db = load(ACTIVITIES, {})
     interactive = sys.stdin.isatty() and not args.batch
 
+    pulled = []
+
     def log_one(rec, hint):
-        if rec["pet"] is None and interactive:
-            rec["dogs"] = _ask_dogs(rec, cfg, hint)
-            rec["pet"] = derive_pet(rec["dogs"])
-            save(ACTIVITIES, db)
+        pulled.append((rec, hint))
+
+    # pull first, let Garmin's dog tags classify what they can, and only then ask
+    n_all, n_new = fetch_new_activities(cfg, db, on_each=log_one)
+    for rec, hint in pulled:
         with_dogs = [d for d, v in (rec.get("dogs") or {}).items() if v]
         tag = f"with {', '.join(with_dogs)}" if with_dogs else (
-            "UNCLASSIFIED" if rec["pet"] is None else "no dogs")
+            "unanswered" if rec["pet"] is None else "no dogs")
         print(f"  + [{rec['id']}] {rec['date'][:10]} {rec['name'][:40]!r} → {tag}{hint}")
-
-    n_all, n_new = fetch_new_activities(cfg, db, on_each=log_one)
     print(f"{n_all} activities checked, {n_new} new.")
     for r in missing_pet_tag(db):
         print(f"  ⚑ no 'With Pet' tag on Strava: {r['date'][:10]} {r['name'][:40]!r}"
               f" — https://www.strava.com/activities/{r['id']}")
-    pending = sum(1 for r in db.values() if r["pet"] is None)
-    if pending:
-        print(f"{pending} unclassified — run `python3 nala.py review`.")
+    ask = awaiting_answer(db)
+    if interactive:
+        for rec in sorted(ask, key=lambda r: r["date"]):
+            rec["dogs"] = _ask_dogs(rec, cfg, _away_hint(rec, cfg))
+            rec["pet"] = derive_pet(rec["dogs"])
+            save(ACTIVITIES, db)
+    elif ask:
+        print(f"{len(ask)} unanswered — run `python3 nala.py review`.")
+    waiting = sum(1 for r in db.values() if r["pet"] is None) - len(ask)
+    if waiting:
+        print(f"  ({waiting} too recent to ask about yet — Garmin may still classify them)")
     if interactive:
         _ask_circles(cfg, db)
     else:
@@ -1409,7 +1434,27 @@ def load_gi(cfg):
     return {"days": days, "table": table}
 
 
+_last_tag_recheck = [0.0]
+TAG_RECHECK_SECS = 600
+
+
+def recheck_pet_tags_if_stale(db):
+    """Re-read Strava's tag for anything currently flagged, at most every few
+    minutes. Called when the page is built, so fixing a tag in Strava clears the
+    banner on the next reload instead of waiting for a sync."""
+    if not missing_pet_tag(db):
+        return
+    if time.time() - _last_tag_recheck[0] < TAG_RECHECK_SECS:
+        return
+    _last_tag_recheck[0] = time.time()
+    try:
+        refresh_pet_tags(db)
+    except Exception:
+        pass
+
+
 def build_payload(cfg, db):
+    recheck_pet_tags_if_stale(db)
     keep = [r for r in db.values() if r["pet"] is not False]
     keep.sort(key=lambda r: r["date"])
     dogs = dog_names(cfg)
@@ -1420,8 +1465,7 @@ def build_payload(cfg, db):
     return {
         "config": cfg,
         "activities": keep,
-        "unclassified": sorted((r for r in db.values() if r["pet"] is None),
-                               key=lambda r: r["date"], reverse=True),
+        "unclassified": sorted(awaiting_answer(db), key=lambda r: r["date"], reverse=True),
         # primary dog's lists kept for the activity charts; per-dog maps too
         "circles": by_dog.get(primary, []),
         "circles_unanswered": unans.get(primary, []),
@@ -1563,7 +1607,7 @@ def cmd_serve(args):
                         cfg, db, on_each=lambda rec, hint: added.append(rec))
                     # return the FULL unconfirmed backlog (not just this sync's new
                     # ones) so re-syncing before confirming doesn't drop earlier items
-                    unclassified = sorted((r for r in db.values() if r["pet"] is None),
+                    unclassified = sorted(awaiting_answer(db),
                                           key=lambda r: r["date"], reverse=True)
                     return self._send(200, json.dumps(
                         {"checked": n_all, "new": n_new, "activities": added,
