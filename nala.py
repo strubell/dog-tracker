@@ -1521,8 +1521,12 @@ def render_html(live=False):
             rel = f"note_files/{fn}"
             out.append({"name": fn, "kind": "image", "src": _img(rel, f, mime)} if mime
                        else {"name": fn, "kind": "file", "src": rel})
+        # always replace the raw filename list, even when nothing resolved — a
+        # half-converted list would reach the page as strings and break rendering
         if out:
             n["files"] = out
+        else:
+            n.pop("files", None)
     # origin photos (gallery + labelled siblings), resolved against origins/<dog>/
     def _embed_origin(dog, fname):
         f = BASE / "origins" / dog.lower() / (fname or "")

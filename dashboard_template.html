@@ -589,11 +589,10 @@ function weeklyGoals(dog) {
     return { dist: t.mi || null, elev: t.elev || null,
              weekStart: pw.ws, weekEnd: addDays(pw.we || pw.ws, 1), label: typeof pw.w.week === "number" ? `Week ${pw.w.week}` : String(pw.w.week) };
   }
-  if (dog === cfg.dog) {
-    const ph = currentPhase(), wm = (ph && ph.weekly_mi) || cfg.weekly_miles_target || null;
-    return { dist: wm, elev: null, weekStart: thisMonday, weekEnd: addDays(thisMonday, 7), label: null };
-  }
-  return { dist: null, elev: null, weekStart: thisMonday, weekEnd: addDays(thisMonday, 7), label: null };
+  const wm = dog === cfg.dog
+    ? ((currentPhase() || {}).weekly_mi || cfg.weekly_miles_target || null)
+    : ((cfg.other_dog_miles_target || {})[dog] || null);
+  return { dist: wm, elev: null, weekStart: thisMonday, weekEnd: addDays(thisMonday, 7), label: null };
 }
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
@@ -791,8 +790,10 @@ function renderCumulative(dog) {
     const X = t => L + plotW * (t - x0) / (x1 - x0);
     const goalHi = band ? band[1] : null;
     const total = key === "mi" ? totMi : totElev;
-    const yMax = goalHi ? goalHi / 0.80
-      : (key === "mi" ? Math.max(6, Math.ceil(total + 0.5)) : Math.max(500, Math.ceil((total + 100) / 100) * 100));
+    // the goal band sets a comfortable default height, but the actual total always fits
+    const need = key === "mi" ? Math.max(6, Math.ceil(total + 0.5))
+                              : Math.max(500, Math.ceil((total + 100) / 100) * 100);
+    const yMax = Math.max(goalHi ? goalHi / 0.80 : 0, need);
     const Y = v => T + plotH * (1 - v / yMax);
     const tick = v => key === "mi" ? v : (v >= 1000 ? v / 1000 + "k" : v);
     const step = key === "mi" ? (yMax > 12 ? 4 : 2) : Math.max(200, Math.round(yMax / 3 / 100) * 100);
@@ -986,10 +987,10 @@ function renderElevHeatmap(dog) {
   const evt = plan && plan.goal && plan.goal.date ? plan.goal.date
             : lastWk ? lastWk.split("/")[1] || lastWk.split("/")[0] : localISO(today);
   const evtIsHike = !!(plan && plan.goal && plan.goal.date);
+  const dated = !!(plan && plan.weeks && plan.weeks.length);
   const wk1Mon = mondayOf(new Date(wk1 + "T00:00:00"));
-  const preWeeks = 3;
-  const firstMon = addDays(wk1Mon, -preWeeks * 7);
-  const lastMon = mondayOf(new Date(evt + "T00:00:00"));
+  const firstMon = dated ? addDays(wk1Mon, -3 * 7) : addDays(mondayOf(today), -11 * 7);
+  const lastMon = dated ? mondayOf(new Date(evt + "T00:00:00")) : mondayOf(today);
   const weeks = Math.max(1, Math.round((lastMon - firstMon) / WEEK) + 1);
   const cell = 26, gap = 2, top = 22, left = 56;
   const Wd = left + 7 * (cell + gap) + 90, Hd = top + weeks * (cell + gap) + 6;
@@ -1038,6 +1039,12 @@ function renderPepperPlan(dog) {
   if (!plan) return;
   document.getElementById("planHeadingP").textContent = "Project Peak Pepper";
   document.getElementById("planSubP").textContent = plan.subtitle || "";
+  if (!(plan.weeks && plan.weeks.length)) {        // maintenance, not a dated build
+    document.getElementById("planHeadingP").textContent = plan.title || "Routine";
+    document.getElementById("pepperWeeks").innerHTML =
+      (plan.guidance || []).map(g => `<div class="ph-n" style="margin:0 0 6px">${esc(g)}</div>`).join("");
+    return;
+  }
   const cur = planWeekNow(dog);
   const rMi = a => Array.isArray(a) ? `${a[0]}–${a[1]}` : `${a}`;
   const rFt = a => Array.isArray(a) ? `${a[0].toLocaleString()}–${a[1].toLocaleString()}` : `${(+a).toLocaleString()}`;
@@ -2005,7 +2012,7 @@ let notesShowAll = false;
 const NOTES_PREVIEW = 5;
 // a note's attachments: image thumbnails, other files as labelled links
 function noteFilesHTML(n) {
-  const fs = n.files || [];
+  const fs = (n.files || []).filter(f => f && f.src);   // skip anything unresolved
   if (!fs.length) return "";
   return `<div class="nfiles">` + fs.map(f => f.kind === "image"
     ? `<a href="${f.src}" target="_blank" rel="noopener" title="${esc(f.name)}"><img src="${f.src}" alt="${esc(f.name)}"></a>`
@@ -2149,7 +2156,7 @@ function setPage(dog) {
   renderDiarrhea(dog);
   renderFood(dog);
   if (dog === cfg.dog) renderHeatmap(dog);   // daily-activity panel is part of the plan (primary dog)
-  else if (planFor(dog)) { renderElevHeatmap(dog); renderPepperPlan(dog); }   // non-primary dog with a goal plan
+  else { renderElevHeatmap(dog); renderPepperPlan(dog); }   // non-primary dog
   renderCumulative(dog);
   renderRecent(dog);
   renderWeekly(dog);
