@@ -791,8 +791,9 @@ function renderCumulative(dog) {
     const goalHi = band ? band[1] : null;
     const total = key === "mi" ? totMi : totElev;
     // the goal band sets a comfortable default height, but the actual total always fits
-    const need = key === "mi" ? Math.max(6, Math.ceil(total + 0.5))
-                              : Math.max(500, Math.ceil((total + 100) / 100) * 100);
+    // ~12% headroom above the total so the end label has somewhere to sit
+    const need = key === "mi" ? Math.max(6, Math.ceil(total * 1.12 + 0.5))
+                              : Math.max(500, Math.ceil((total * 1.12 + 100) / 100) * 100);
     const yMax = Math.max(goalHi ? goalHi / 0.80 : 0, need);
     const Y = v => T + plotH * (1 - v / yMax);
     const tick = v => key === "mi" ? v : (v >= 1000 ? v / 1000 + "k" : v);
@@ -826,8 +827,13 @@ function renderCumulative(dog) {
     }
     if (incs.length) {
       const ey = Y(cum), val = key === "mi" ? cum.toFixed(1) + " mi" : Math.round(cum).toLocaleString() + " ft";
+      // the total sits above the end dot, not beside it — level with the line it
+      // was overlapping the line and any band edge it happened to land on
+      const near = Math.min(exN + 2, W - R - 4);
+      const anchor = near > W - R - 46 ? "end" : "middle";
       s += `<circle cx="${exN}" cy="${ey}" r="4.5" fill="${color}" stroke="var(--surface)" stroke-width="2" data-tip="${esc(`<b>This week so far</b>${val}`)}"/>` +
-           `<text x="${Math.min(exN + 9, W - R - 46)}" y="${ey + 4}" font-weight="600" fill="${color}">${val}</text>`;
+           `<text x="${near}" y="${Math.max(ey - 15, T + 9)}" text-anchor="${anchor}" font-weight="600"` +
+           ` fill="${color}" stroke="var(--surface)" stroke-width="3" paint-order="stroke">${val}</text>`;
     }
     return s + `<line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--axis)"/></svg>`;
   };
